@@ -104,7 +104,7 @@
   <div id="startGate">
     <h2 style="margin:0;">Shiva Voice Tutor</h2>
     <p style="margin:0;color:var(--muted);max-width:360px;">
-      Tap once to unlock browser audio &amp; mic. Say <b>"Hi Shiva"</b> in Hands-Free mode to talk.
+      Tap once to unlock browser audio &amp; mic. Say <b>"Hi Shiva"</b> in Hands-Free mode to talk (1-minute listening window).
     </p>
     <button id="activateBtn" class="primary" type="button">⚡ Activate Shiva</button>
   </div>
@@ -134,7 +134,9 @@
   </footer>
 
   <script>
+    // Replace with your deployed Google Apps Script Web App /exec URL
     const API_URL = 'https://script.google.com/macros/s/AKfycbzmJ-0DXNYk7W0K_ZOhJVYM1XuGXPZLhaIrLFwz1io-INYSww1IwiI5dXWG2ZnVbwiJ/exec';
+    const COMMAND_WINDOW_MS = 60000; // 1 minute timer
 
     const chatEl = document.getElementById('chat');
     const inputEl = document.getElementById('input');
@@ -155,6 +157,13 @@
     let handsFree = false;
     let mode = 'idle'; // 'idle' | 'wake' | 'command' | 'manual'
     let rec = null;
+
+    // 1-minute command buffer & timer state
+    let cmdBuffer = '';
+    let cmdActive = false;
+    let cmdDeadline = 0;
+    let cmdSilenceTimer = null;
+    let cmdCountdownInterval = null;
 
     function loadVoices() {
       if (!('speechSynthesis' in window)) return;
@@ -268,20 +277,79 @@
       chatEl.scrollTop = chatEl.scrollHeight;
     }
 
+    function clearCmdTimers() {
+      if (cmdSilenceTimer) {
+        clearTimeout(cmdSilenceTimer);
+        cmdSilenceTimer = null;
+      }
+      if (cmdCountdownInterval) {
+        clearInterval(cmdCountdownInterval);
+        cmdCountdownInterval = null;
+      }
+    }
+
+    function startCommandWindow() {
+      clearCmdTimers();
+      cmdActive = true;
+      cmdDeadline = Date.now() + COMMAND_WINDOW_MS;
+
+      const updateStatus = () => {
+        const leftSec = Math.max(0, Math.ceil((cmdDeadline - Date.now()) / 1000));
+        micBtn.textContent = `⏹ Done (${leftSec}s)`;
+        if (cmdBuffer.trim()) {
+          statusEl.textContent = `Listening (${leftSec}s left): "${cmdBuffer}"`;
+        } else {
+          statusEl.textContent = `Listening (${leftSec}s left)... speak now or tap Done`;
+        }
+      };
+
+      updateStatus();
+      cmdCountdownInterval = setInterval(() => {
+        if (!cmdActive) {
+          clearCmdTimers();
+          return;
+        }
+        if (Date.now() >= cmdDeadline) {
+          flushCommand();
+          return;
+        }
+        updateStatus();
+      }, 500);
+
+      cmdSilenceTimer = setTimeout(() => {
+        flushCommand();
+      }, COMMAND_WINDOW_MS);
+    }
+
+    function flushCommand() {
+      if (!cmdActive) return;
+      cmdActive = false;
+      clearCmdTimers();
+
+      const finalText = cmdBuffer.trim();
+      cmdBuffer = '';
+      try { rec && rec.stop(); } catch (_) {}
+      micBtn.textContent = '🎤 Speak';
+
+      if (finalText) {
+        statusEl.textContent = 'Heard: "' + finalText + '"';
+        sendMessage(finalText);
+      } else {
+        statusEl.textContent = handsFree ? 'No speech heard. Say "Hi Shiva"...' : 'Ready.';
+        resumeWakeIfNeeded();
+      }
+    }
+
     function safeStartRec(nextMode, continuous) {
       if (!rec || isSpeaking || isSending) return;
       mode = nextMode;
       rec.continuous = continuous;
-      rec.interimResults = nextMode === 'wake';
-      try {
-        rec.stop();
-      } catch (_) {}
+      rec.interimResults = true;
+      try { rec.stop(); } catch (_) {}
       setTimeout(() => {
         if (isSpeaking || isSending) return;
-        try {
-          rec.start();
-        } catch (_) {}
-      }, 140);
+        try { rec.start(); } catch (_) {}
+      }, 150);
     }
 
     function resumeWakeIfNeeded() {
@@ -370,17 +438,18 @@
 
       rec.onstart = () => {
         if (mode === 'wake') {
+          cmdActive = false;
+          clearCmdTimers();
           micBtn.textContent = '👂 Listening...';
           statusEl.textContent = 'Hands-Free active — say "Hi Shiva"...';
-        } else {
-          micBtn.textContent = '⏹ Stop';
-          statusEl.textContent = 'Listening to your question...';
+        } else if (!cmdActive) {
+          startCommandWindow();
         }
       };
 
       rec.onresult = (e) => {
-        const last = e.results[e.results.length - 1];
-        const transcript = last[0].transcript.trim();
+        const lastIdx = e.results.length - 1;
+        const transcript = e.results[lastIdx][0].transcript.trim();
 
         if (mode === 'wake') {
           if (hasWakeWord(transcript)) {
@@ -391,29 +460,44 @@
             if (remainder.length > 2) {
               sendMessage(remainder);
             } else {
-              speak('Yes, I am listening.', 1.0, () => {
-                safeStartRec('command', false);
+              cmdBuffer = '';
+              speak('Yes, I am listening for one minute.', 1.0, () => {
+                safeStartRec('command', true);
               });
             }
           }
           return;
         }
 
-        if (last.isFinal) {
-          statusEl.textContent = 'Heard: "' + transcript + '"';
-          sendMessage(transcript);
+        // Command or manual mode: keep collecting text across pauses
+        let combined = '';
+        for (let i = 0; i < e.results.length; i++) {
+          combined += e.results[i][0].transcript + ' ';
         }
+        cmdBuffer = combined.trim();
       };
 
       rec.onerror = (e) => {
-        if (e.error === 'no-speech' && handsFree && mode === 'wake') return;
+        if (e.error === 'no-speech') {
+          if (mode === 'wake' && handsFree) return;
+          if (cmdActive && Date.now() < cmdDeadline) return;
+        }
         statusEl.textContent = 'Mic error: ' + e.error;
       };
 
       rec.onend = () => {
+        // Keep restarting mic automatically until the 1-minute timer expires
+        if (cmdActive && Date.now() < cmdDeadline && !isSpeaking && !isSending) {
+          setTimeout(() => safeStartRec(mode, true), 180);
+          return;
+        }
+        if (cmdActive && Date.now() >= cmdDeadline) {
+          flushCommand();
+          return;
+        }
         if (handsFree && !isSpeaking && !isSending && mode === 'wake') {
           setTimeout(() => safeStartRec('wake', true), 250);
-        } else if (mode !== 'command') {
+        } else {
           micBtn.textContent = '🎤 Speak';
         }
       };
@@ -428,9 +512,13 @@
       handsFreeBtn.textContent = handsFree ? '👂 Wake: ON' : '👂 Wake: OFF';
       if (handsFree) {
         stopSpeech();
+        cmdActive = false;
+        clearCmdTimers();
         safeStartRec('wake', true);
       } else {
         mode = 'idle';
+        cmdActive = false;
+        clearCmdTimers();
         try { rec && rec.stop(); } catch (_) {}
         micBtn.textContent = '🎤 Speak';
         statusEl.textContent = 'Ready.';
@@ -439,12 +527,12 @@
 
     micBtn.onclick = () => {
       stopSpeech();
-      if (mode === 'command' || mode === 'manual') {
-        mode = 'idle';
-        try { rec && rec.stop(); } catch (_) {}
+      if (cmdActive) {
+        flushCommand(); // tapping Done sends immediately
         return;
       }
-      safeStartRec('manual', false);
+      cmdBuffer = '';
+      safeStartRec('manual', true);
     };
 
     stopAudioBtn.onclick = () => {
