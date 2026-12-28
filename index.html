@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Shiva — AI English Tutor</title>
+  <title>AI English Tutor</title>
   <style>
     :root {
       --bg: #0f1117;
@@ -15,7 +15,6 @@
       --text: #f3f4f6;
       --muted: #9ca3af;
       --meta: #a5b4fc;
-      --live: #10b981;
     }
     * { box-sizing: border-box; }
     body {
@@ -46,7 +45,6 @@
     }
     button { cursor: pointer; }
     button:disabled { opacity: 0.5; cursor: not-allowed; }
-    .live-btn { border-color: var(--live); color: #a7f3d0; }
     #chat {
       flex: 1;
       overflow-y: auto;
@@ -85,30 +83,9 @@
     }
     #input { flex: 1; min-width: 0; }
     .primary { background: var(--accent); border: none; font-weight: 600; }
-    #startGate {
-      position: fixed;
-      inset: 0;
-      background: rgba(15, 17, 23, 0.92);
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      gap: 12px;
-      z-index: 20;
-      padding: 20px;
-      text-align: center;
-    }
   </style>
 </head>
 <body>
-  <div id="startGate">
-    <h2 style="margin:0;">Shiva Voice Tutor</h2>
-    <p style="margin:0;color:var(--muted);max-width:360px;">
-      Tap once to unlock browser audio &amp; mic. Say <b>"Hi Shiva"</b> in Hands-Free mode to talk (1-minute listening window).
-    </p>
-    <button id="activateBtn" class="primary" type="button">⚡ Activate Shiva</button>
-  </div>
-
   <header>
     <select id="lang" aria-label="Native language">
       <option value="Gujarati">Gujarati</option>
@@ -120,7 +97,6 @@
       <option value="Job Interview">Job Interview</option>
       <option value="Travel & Shopping">Travel & Shopping</option>
     </select>
-    <button id="handsFreeBtn" class="live-btn" type="button">👂 Wake: OFF</button>
     <button id="micBtn" type="button">🎤 Speak</button>
     <button id="stopAudioBtn" type="button">⏹ Stop Audio</button>
   </header>
@@ -129,42 +105,22 @@
   <div id="status">Ready.</div>
 
   <footer>
-    <input id="input" placeholder="Type or say 'Hi Shiva'..." autocomplete="off" />
+    <input id="input" placeholder="Type or speak in English..." autocomplete="off" />
     <button id="sendBtn" class="primary" type="button">Send</button>
   </footer>
 
   <script>
     // Replace with your deployed Google Apps Script Web App /exec URL
-    const API_URL = 'https://script.google.com/macros/s/AKfycbzmJ-0DXNYk7W0K_ZOhJVYM1XuGXPZLhaIrLFwz1io-INYSww1IwiI5dXWG2ZnVbwiJ/exec';
-    const COMMAND_WINDOW_MS = 60000; // 1 minute timer
+    const API_URL = 'PASTE_YOUR_APPS_SCRIPT_EXEC_URL_HERE';
 
     const chatEl = document.getElementById('chat');
     const inputEl = document.getElementById('input');
     const statusEl = document.getElementById('status');
     const sendBtn = document.getElementById('sendBtn');
     const stopAudioBtn = document.getElementById('stopAudioBtn');
-    const handsFreeBtn = document.getElementById('handsFreeBtn');
-    const micBtn = document.getElementById('micBtn');
-    const activateBtn = document.getElementById('activateBtn');
-    const startGate = document.getElementById('startGate');
-
     const history = [];
-    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
 
     let voices = [];
-    let isSpeaking = false;
-    let isSending = false;
-    let handsFree = false;
-    let mode = 'idle'; // 'idle' | 'wake' | 'command' | 'manual'
-    let rec = null;
-
-    // 1-minute command buffer & timer state
-    let cmdBuffer = '';
-    let cmdActive = false;
-    let cmdDeadline = 0;
-    let cmdSilenceTimer = null;
-    let cmdCountdownInterval = null;
-
     function loadVoices() {
       if (!('speechSynthesis' in window)) return;
       voices = window.speechSynthesis.getVoices();
@@ -174,36 +130,14 @@
       window.speechSynthesis.onvoiceschanged = loadVoices;
     }
 
-    function playTone(freq = 880, durationMs = 120) {
-      try {
-        const AudioCtx = window.AudioContext || window.webkitAudioContext;
-        const ctx = new AudioCtx();
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.frequency.value = freq;
-        gain.gain.value = 0.06;
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start();
-        setTimeout(() => {
-          osc.stop();
-          ctx.close();
-        }, durationMs);
-      } catch (_) {}
-    }
-
     function stopSpeech() {
       if ('speechSynthesis' in window) {
         window.speechSynthesis.cancel();
       }
-      isSpeaking = false;
     }
 
-    function speak(text, rate = 0.95, onDone = null) {
-      if (!('speechSynthesis' in window) || !text) {
-        if (onDone) onDone();
-        return;
-      }
+    function speak(text, rate = 0.95) {
+      if (!('speechSynthesis' in window) || !text) return;
       stopSpeech();
       const u = new SpeechSynthesisUtterance(text);
       const v =
@@ -212,15 +146,8 @@
       if (v) u.voice = v;
       u.lang = v ? v.lang : 'en-US';
       u.rate = rate;
-      isSpeaking = true;
-
-      u.onend = () => {
-        isSpeaking = false;
-        if (onDone) onDone();
-      };
-      u.onerror = () => {
-        isSpeaking = false;
-        if (onDone) onDone();
+      u.onerror = (e) => {
+        statusEl.textContent = 'Voice output error: ' + e.error;
       };
       window.speechSynthesis.speak(u);
     }
@@ -277,111 +204,19 @@
       chatEl.scrollTop = chatEl.scrollHeight;
     }
 
-    function clearCmdTimers() {
-      if (cmdSilenceTimer) {
-        clearTimeout(cmdSilenceTimer);
-        cmdSilenceTimer = null;
-      }
-      if (cmdCountdownInterval) {
-        clearInterval(cmdCountdownInterval);
-        cmdCountdownInterval = null;
-      }
-    }
-
-    function startCommandWindow() {
-      clearCmdTimers();
-      cmdActive = true;
-      cmdDeadline = Date.now() + COMMAND_WINDOW_MS;
-
-      const updateStatus = () => {
-        const leftSec = Math.max(0, Math.ceil((cmdDeadline - Date.now()) / 1000));
-        micBtn.textContent = `⏹ Done (${leftSec}s)`;
-        if (cmdBuffer.trim()) {
-          statusEl.textContent = `Listening (${leftSec}s left): "${cmdBuffer}"`;
-        } else {
-          statusEl.textContent = `Listening (${leftSec}s left)... speak now or tap Done`;
-        }
-      };
-
-      updateStatus();
-      cmdCountdownInterval = setInterval(() => {
-        if (!cmdActive) {
-          clearCmdTimers();
-          return;
-        }
-        if (Date.now() >= cmdDeadline) {
-          flushCommand();
-          return;
-        }
-        updateStatus();
-      }, 500);
-
-      cmdSilenceTimer = setTimeout(() => {
-        flushCommand();
-      }, COMMAND_WINDOW_MS);
-    }
-
-    function flushCommand() {
-      if (!cmdActive) return;
-      cmdActive = false;
-      clearCmdTimers();
-
-      const finalText = cmdBuffer.trim();
-      cmdBuffer = '';
-      try { rec && rec.stop(); } catch (_) {}
-      micBtn.textContent = '🎤 Speak';
-
-      if (finalText) {
-        statusEl.textContent = 'Heard: "' + finalText + '"';
-        sendMessage(finalText);
-      } else {
-        statusEl.textContent = handsFree ? 'No speech heard. Say "Hi Shiva"...' : 'Ready.';
-        resumeWakeIfNeeded();
-      }
-    }
-
-    function safeStartRec(nextMode, continuous) {
-      if (!rec || isSpeaking || isSending) return;
-      mode = nextMode;
-      rec.continuous = continuous;
-      rec.interimResults = true;
-      try { rec.stop(); } catch (_) {}
-      setTimeout(() => {
-        if (isSpeaking || isSending) return;
-        try { rec.start(); } catch (_) {}
-      }, 150);
-    }
-
-    function resumeWakeIfNeeded() {
-      if (handsFree && !isSpeaking && !isSending) {
-        safeStartRec('wake', true);
-      } else {
-        mode = 'idle';
-        micBtn.textContent = '🎤 Speak';
-      }
-    }
-
-    function hasWakeWord(transcript) {
-      const clean = String(transcript || '').toLowerCase().replace(/[^a-z\s]/g, ' ');
-      return /\b(hi|hey|hello|ok|okay)?\s*(shiva|shivan|siva|jeeva)\b/.test(clean);
-    }
-
-    function stripWakeWord(transcript) {
-      return String(transcript || '')
-        .replace(/\b(hi|hey|hello|ok|okay)?\s*(shiva|shivan|siva|jeeva)\b[:,]?\s*/i, '')
-        .trim();
-    }
-
     async function sendMessage(overrideText) {
       const text = (overrideText ?? inputEl.value).trim();
-      if (!text || isSending) return;
+      if (!text) return;
+      if (!API_URL || API_URL.includes('PASTE_YOUR_APPS_SCRIPT_EXEC_URL_HERE')) {
+        addBubble('bot', 'Please set API_URL in index.html to your Apps Script /exec URL.');
+        return;
+      }
 
       inputEl.value = '';
-      isSending = true;
       sendBtn.disabled = true;
       addBubble('user', text);
       history.push({ role: 'user', text });
-      statusEl.textContent = 'Shiva is thinking...';
+      statusEl.textContent = 'Thinking...';
 
       try {
         const res = await fetch(API_URL, {
@@ -400,8 +235,12 @@
         try {
           json = JSON.parse(rawText);
         } catch {
-          throw new Error('Non-JSON response: ' + rawText.slice(0, 180));
+          throw new Error(
+            'Non-JSON response (check Apps Script access = Anyone & redeploy): ' +
+            rawText.slice(0, 180)
+          );
         }
+
         if (!res.ok || !json.ok) {
           throw new Error(json.error || `HTTP ${res.status}`);
         }
@@ -413,147 +252,72 @@
           explanation: d.explanation || '',
           speakText: reply
         });
-        history.push({ role: 'model', text: reply });
-        statusEl.textContent = 'Speaking...';
 
-        speak(reply, 0.95, () => {
-          isSending = false;
-          sendBtn.disabled = false;
-          statusEl.textContent = handsFree ? 'Say "Hi Shiva"...' : 'Ready.';
-          resumeWakeIfNeeded();
-        });
+        history.push({ role: 'model', text: reply });
+        statusEl.textContent = 'Ready.';
+        speak(reply, 0.95);
       } catch (err) {
         addBubble('bot', 'Error: ' + err.message);
         statusEl.textContent = 'Error occurred.';
-        isSending = false;
+      } finally {
         sendBtn.disabled = false;
-        resumeWakeIfNeeded();
       }
     }
-
-    if (SpeechRec) {
-      rec = new SpeechRec();
-      rec.lang = 'en-IN';
-      rec.maxAlternatives = 1;
-
-      rec.onstart = () => {
-        if (mode === 'wake') {
-          cmdActive = false;
-          clearCmdTimers();
-          micBtn.textContent = '👂 Listening...';
-          statusEl.textContent = 'Hands-Free active — say "Hi Shiva"...';
-        } else if (!cmdActive) {
-          startCommandWindow();
-        }
-      };
-
-      rec.onresult = (e) => {
-        const lastIdx = e.results.length - 1;
-        const transcript = e.results[lastIdx][0].transcript.trim();
-
-        if (mode === 'wake') {
-          if (hasWakeWord(transcript)) {
-            const remainder = stripWakeWord(transcript);
-            playTone(980, 110);
-            try { rec.stop(); } catch (_) {}
-
-            if (remainder.length > 2) {
-              sendMessage(remainder);
-            } else {
-              cmdBuffer = '';
-              speak('Yes, I am listening for one minute.', 1.0, () => {
-                safeStartRec('command', true);
-              });
-            }
-          }
-          return;
-        }
-
-        // Command or manual mode: keep collecting text across pauses
-        let combined = '';
-        for (let i = 0; i < e.results.length; i++) {
-          combined += e.results[i][0].transcript + ' ';
-        }
-        cmdBuffer = combined.trim();
-      };
-
-      rec.onerror = (e) => {
-        if (e.error === 'no-speech') {
-          if (mode === 'wake' && handsFree) return;
-          if (cmdActive && Date.now() < cmdDeadline) return;
-        }
-        statusEl.textContent = 'Mic error: ' + e.error;
-      };
-
-      rec.onend = () => {
-        // Keep restarting mic automatically until the 1-minute timer expires
-        if (cmdActive && Date.now() < cmdDeadline && !isSpeaking && !isSending) {
-          setTimeout(() => safeStartRec(mode, true), 180);
-          return;
-        }
-        if (cmdActive && Date.now() >= cmdDeadline) {
-          flushCommand();
-          return;
-        }
-        if (handsFree && !isSpeaking && !isSending && mode === 'wake') {
-          setTimeout(() => safeStartRec('wake', true), 250);
-        } else {
-          micBtn.textContent = '🎤 Speak';
-        }
-      };
-    } else {
-      micBtn.disabled = true;
-      handsFreeBtn.disabled = true;
-      statusEl.textContent = 'Voice input not supported in this browser.';
-    }
-
-    handsFreeBtn.onclick = () => {
-      handsFree = !handsFree;
-      handsFreeBtn.textContent = handsFree ? '👂 Wake: ON' : '👂 Wake: OFF';
-      if (handsFree) {
-        stopSpeech();
-        cmdActive = false;
-        clearCmdTimers();
-        safeStartRec('wake', true);
-      } else {
-        mode = 'idle';
-        cmdActive = false;
-        clearCmdTimers();
-        try { rec && rec.stop(); } catch (_) {}
-        micBtn.textContent = '🎤 Speak';
-        statusEl.textContent = 'Ready.';
-      }
-    };
-
-    micBtn.onclick = () => {
-      stopSpeech();
-      if (cmdActive) {
-        flushCommand(); // tapping Done sends immediately
-        return;
-      }
-      cmdBuffer = '';
-      safeStartRec('manual', true);
-    };
-
-    stopAudioBtn.onclick = () => {
-      stopSpeech();
-      resumeWakeIfNeeded();
-    };
 
     sendBtn.onclick = () => sendMessage();
+    stopAudioBtn.onclick = stopSpeech;
     inputEl.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') sendMessage();
     });
 
-    activateBtn.onclick = () => {
-      startGate.style.display = 'none';
-      handsFree = true;
-      handsFreeBtn.textContent = '👂 Wake: ON';
-      speak('Shiva online. Say Hi Shiva anytime.', 1.0, () => {
-        safeStartRec('wake', true);
-      });
-    };
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    const micBtn = document.getElementById('micBtn');
+    let rec = null;
+    let listening = false;
+
+    if (SpeechRec) {
+      rec = new SpeechRec();
+      rec.lang = 'en-IN';
+      rec.interimResults = false;
+      rec.maxAlternatives = 1;
+
+      micBtn.onclick = () => {
+        stopSpeech();
+        if (listening) {
+          rec.stop();
+          return;
+        }
+        try {
+          rec.start();
+        } catch (err) {
+          statusEl.textContent = 'Mic start failed: ' + err.message;
+        }
+      };
+
+      rec.onstart = () => {
+        listening = true;
+        micBtn.textContent = '⏹ Stop';
+        statusEl.textContent = 'Listening...';
+      };
+
+      rec.onresult = (e) => {
+        const transcript = e.results[0][0].transcript;
+        statusEl.textContent = 'Heard: "' + transcript + '"';
+        sendMessage(transcript);
+      };
+
+      rec.onerror = (e) => {
+        statusEl.textContent = 'Mic error: ' + e.error;
+      };
+
+      rec.onend = () => {
+        listening = false;
+        micBtn.textContent = '🎤 Speak';
+      };
+    } else {
+      micBtn.disabled = true;
+      statusEl.textContent = 'Voice input not supported in this browser.';
+    }
   </script>
 </body>
 </html>
-
