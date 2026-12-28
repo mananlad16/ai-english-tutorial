@@ -134,7 +134,7 @@
   </footer>
 
   <script>
-    const API_URL = 'PASTE_YOUR_APPS_SCRIPT_EXEC_URL_HERE';
+    const API_URL = 'https://script.google.com/macros/s/AKfycbzmJ-0DXNYk7W0K_ZOhJVYM1XuGXPZLhaIrLFwz1io-INYSww1IwiI5dXWG2ZnVbwiJ/exec';
 
     const chatEl = document.getElementById('chat');
     const inputEl = document.getElementById('input');
